@@ -201,10 +201,12 @@ return {
 
     actions[#actions + 1] = {
       id = "log",
-      label = "Follow the Unity editor log",
+      label = "Open the log console",
+      detail = "filtered, clickable, live while the editor is frozen",
       category = "Inspect",
+      repeatable = false,
       available = log_available,
-      run = function() require("lang.unity.log").tail() end,
+      run = function(inner) require("lang.unity.console").open(root_of(inner)) end,
     }
 
     actions[#actions + 1] = {

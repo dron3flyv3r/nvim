@@ -201,6 +201,11 @@ vim.api.nvim_create_autocmd("ColorScheme", {
   callback = function() require("core.statusline").refresh_highlights() end,
 })
 
+vim.api.nvim_create_autocmd("ColorScheme", {
+  group = augroup "log",
+  callback = function() require("core.log.console").highlights() end,
+})
+
 local winbar_group = augroup "winbar"
 
 vim.api.nvim_create_autocmd({ "BufWinEnter", "WinEnter", "WinNew" }, {

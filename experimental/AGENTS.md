@@ -79,6 +79,7 @@ lua/
     utf8_guard.lua    masks invalid UTF-8 in didChange payloads
     pane.lua          the one bottom strip, shared by its occupants
     task/             the execution layer: run, queue, output
+    log/              the log console: a tailed log as filterable, clickable entries
   plugins/            global plugin specs, one concern per file
   lang/               per-language modules, one file per language
   user/               per-device overrides (git submodule, optional)
@@ -539,6 +540,46 @@ wants the parsed answer rather than a buffer. Those are a plain
 check-ignore` and everything in `unity/android/device.lua`. The test is whether
 a human is meant to read the output, not how long the process runs.
 
+### The log console
+
+`core/log/` is the other way to watch a log: as **entries**, not a terminal. A
+`core.task` pty is right for a build, whose output is read once from top to
+bottom; a log you watch all afternoon wants its noise filtered out and each
+line to go to the code that wrote it, and a pty cannot be parsed into entries.
+So a console reads a **file** itself through `vim.uv` — no process, so no task —
+or a command's stdout through `vim.system`, which is the one exception to the
+rule above, and only for a source whose output is parsed rather than read raw.
+
+A language hands it a `core.log.Profile`: where the lines come from, a parser
+that groups lines into entries (`level`, `message`, a `body` of further lines,
+the `frames` among them that name a file, and a `location`), the filter a fresh
+console starts with, and a `User` pattern that empties it. Everything else is
+the console's and works the same for every profile: a `[tag]` at the start of a
+message becomes its own column; identical consecutive entries collapse into `×N`;
+the filter is words that must all appear, `-word` to exclude, smart case — plain
+substrings, not fuzzy, because fuzzy matching on long log lines matches nearly
+everything; `-e` `-w` `-i` toggle levels and `-s` hides entries that name no
+file in the project. `<CR>` or a double-click goes to the code through
+`core.open`, `o` shows the stack, and a cursor on the last line follows new
+entries. A profile with no parser gets one entry per line with a guessed level
+and the first `path:line` that exists.
+
+It is a `core.pane` occupant, so `<Tab>` cycles it with the tasks and shells and
+a failing build still takes the strip. **A console's filters belong to that
+console**: they come back with the session, along with the console itself, and
+a console opened after closing one starts with the profile's defaults. A profile
+is rebuilt on restore through its `restore = { module, args }`, as
+`require(module).profile(args)`, which is how `core` reopens a language's
+console without naming the language.
+
+**A file source never loses the end of a log.** It starts 256 KB from the end
+and skips to the first blank line, since a backlog read lands mid-entry. When
+the file is replaced — Unity moves `Editor.log` aside each time it starts — the
+old handle is read to its end before the new file is opened from the start,
+because what an editor wrote just before it froze and was killed is exactly
+what the console is for. Entries are capped at 5000; highlighting is a
+decoration provider, so only the rows on screen are decorated.
+
 An application that should outlive the editor is neither. *Open the project in
 the Unity editor* is `vim.uv.spawn` with `detached = true`, because a pty job is
 sent SIGHUP when Neovim exits and Unity dies with unsaved scenes. It writes its
@@ -606,6 +647,16 @@ shells side by side are told apart.
 
 Claiming the slot is the *last* writer's privilege, which is deliberate: a
 failing build is what you want to be looking at the moment it fails.
+
+**An occupant can ask for a window of its own** with `own_window`, and the log
+console does: a console watched all afternoon was replaced by the first shell
+opened over it, and hidden along with that shell by the next `<Leader>t`. Such an
+occupant never shares a strip window — anything else that claims the strip takes
+a shared window or splits to the left of it, and it splits to the right of the
+strip itself — so a failing build still opens beside the log rather than over
+it. `<Tab>` neither cycles to it nor away from it, `h` from a shared occupant
+and `<Leader>t` hide everything else and leave it, and `h` inside it hides only
+it.
 
 **A failing task opens the pane; a succeeding one stays quiet.** Do not add
 success notifications.
@@ -2665,6 +2716,23 @@ message you have already fixed would answer `]d` and follow you around the
 buffer as if it were live. They live in `diagnostics.lua` and appear only when
 asked for. `log.lua` prefers them and falls back to scraping `Editor.log` when
 the project has no bridge.
+
+**The editor log is read from outside the editor.** The code base this was built
+for blocks the main thread for seconds at a time, and Unity's Console is drawn
+on that thread, so it shows nothing until the frame ends. *Open the log console*
+is `lang/unity/console.lua`, a `core.log` profile on `Editor.log`, which Unity
+keeps writing while the frame is stuck. The bridge is deliberately **not** the
+source: it writes from `EditorApplication.update`, which freezes with everything
+else. The parser leans on the footer Unity ends a script entry with,
+`(Filename: Assets/X.cs Line: 88)`, which is both the end of the entry and its
+location; the frames Unity's own logging passes through are dropped from the
+stack, and the level is read from the `Debug:LogError`/`LogWarning` frame or an
+`…Exception:` message, since the log itself carries no level. Unity's own
+chatter runs into the next message without a blank line, so `CHATTER` lists the
+line starts that are split off the front of an entry. The console starts in
+*source only*, which hides everything that is not a project script's, and it
+empties on `User UnityPlayModeEnter`, which `state.lua` fires when play mode
+starts — only with the bridge installed, so without it `c` clears by hand.
 
 ### Autocommands in a language module
 

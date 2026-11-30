@@ -189,10 +189,10 @@ end
 
 function M.toggle()
   local pane = require "core.pane"
-  local win = pane.get_win()
-  if win and find(vim.api.nvim_win_get_buf(win)) then
-    hidden_layout, hidden_height = layout()
-    return pane.hide()
+  local visible, height = layout()
+  if #visible > 0 then
+    hidden_layout, hidden_height = visible, height
+    return pane.hide { keep_own = true }
   end
   local slots = vim.tbl_filter(function(slot) return running(slot.shell) end, hidden_layout)
   if #slots > 1 then return apply(slots, hidden_height, true) end

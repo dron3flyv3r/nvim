@@ -97,6 +97,7 @@ local function announce(previous)
     if to == "playing" and from == "paused" then
       notify("Resumed", INFO)
     elseif to == "playing" then
+      vim.api.nvim_exec_autocmds("User", { pattern = "UnityPlayModeEnter", modeline = false })
       notify("Play mode", INFO)
     elseif to == "paused" then
       notify("Paused", INFO)

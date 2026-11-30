@@ -16,6 +16,10 @@ local SECTIONS = {
       { ":SessionSave / Restore / Delete", "manage the session for this project" },
       { "h / q  (bottom pane)", "hide it / close, with confirmation for busy shells or tasks" },
       { "<Tab> / <S-Tab>  (pane)", "next / previous: terminal, task output, program output, REPL" },
+      { "h  (log console)", "hide only the log; <Leader>t and the tasks leave it standing" },
+      { "<CR> / o  (log console)", "go to the code · show the stack" },
+      { "f / c  (log console)", "filter: words, -word excludes · clear" },
+      { "-e -w -i -s  (log console)", "errors · warnings · info · only entries in project files" },
     },
   },
   {

@@ -105,17 +105,4 @@ function M.errors(include_warnings)
   }
 end
 
-function M.tail()
-  local log = project.log_file()
-  if vim.fn.filereadable(log) ~= 1 then
-    vim.notify(("No editor log at %s"):format(log), vim.log.levels.WARN, { title = "Unity" })
-    return
-  end
-  require("core.task").run {
-    name = "unity editor log",
-    cmd = { "tail", "-n", "200", "-f", log },
-    queue = false,
-  }
-end
-
 return M

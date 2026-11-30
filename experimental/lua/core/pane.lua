@@ -24,6 +24,7 @@ local WIN_OPTS = {
 ---@field close_prompt? fun(): string|nil asks before closing when it returns a question
 ---@field split? fun(win: integer) what a split of this occupant's window shows instead of a second copy
 ---@field title? fun(): string the window's winbar
+---@field own_window? boolean never shares a strip window: others split beside it, and hiding them leaves it
 
 ---@type table<string, core.pane.Occupant>
 local occupants = {}
@@ -69,6 +70,13 @@ function M.current()
   return name_of(vim.api.nvim_win_get_buf(win))
 end
 
+---@param win integer
+---@return boolean
+local function owned(win)
+  local occupant = occupants[name_of(vim.api.nvim_win_get_buf(win)) or ""]
+  return occupant ~= nil and occupant.own_window == true
+end
+
 ---@param bufnr integer
 ---@param except? integer
 ---@return integer|nil
@@ -112,11 +120,38 @@ function M.window()
   return win
 end
 
+---@param occupant core.pane.Occupant
+---@return integer
+local function claim(occupant)
+  local wins = M.wins()
+  if #wins == 0 then return M.window() end
+  local shared = vim.tbl_filter(function(win) return not owned(win) end, wins)
+  if not occupant.own_window and #shared > 0 then
+    local current = vim.api.nvim_get_current_win()
+    return vim.tbl_contains(shared, current) and current or shared[1]
+  end
+  local beside, side = wins[#wins], "right"
+  if not occupant.own_window then
+    beside, side = wins[1], "left"
+  end
+  splitting = true
+  local ok, win = pcall(vim.api.nvim_open_win, occupant.bufnr, false, { split = side, win = beside })
+  splitting = false
+  if not ok then return wins[1] end
+  vim.w[win].core_pane = true
+  return win
+end
+
 ---@param win integer
 local function scroll_to_end(win)
   local bufnr = vim.api.nvim_win_get_buf(win)
   local count = vim.api.nvim_buf_line_count(bufnr)
   pcall(vim.api.nvim_win_set_cursor, win, { count, 0 })
+end
+
+---@param win integer
+local function close_win(win)
+  if #vim.api.nvim_tabpage_list_wins(0) > 1 then pcall(vim.api.nvim_win_close, win, false) end
 end
 
 local bind
@@ -136,9 +171,9 @@ end
 ---@param step integer
 local function cycle(step)
   local win = M.get_win()
-  if not win then return end
+  if not win or owned(win) then return end
   local names = vim.tbl_filter(
-    function(name) return not shown_in(occupants[name].bufnr, win) end,
+    function(name) return not occupants[name].own_window and not shown_in(occupants[name].bufnr, win) end,
     M.names()
   )
   if #names < 2 then return end
@@ -155,7 +190,12 @@ function bind(occupant)
   local buf = occupant.bufnr
   -- Normal mode only: in terminal mode these letters are ordinary input to an
   -- interactive process.
-  vim.keymap.set("n", "h", M.hide, { buffer = buf, desc = "Hide the pane" })
+  vim.keymap.set("n", "h", function()
+    if not occupant.own_window then return M.hide { keep_own = true } end
+    for _, win in ipairs(M.wins()) do
+      if vim.api.nvim_win_get_buf(win) == buf then close_win(win) end
+    end
+  end, { buffer = buf, desc = "Hide the pane" })
   vim.keymap.set("n", "q", function()
     if not occupant.close then return M.hide() end
     if occupant.close_prompt then
@@ -181,7 +221,7 @@ function M.show(occupant, opts)
   if not vim.api.nvim_buf_is_valid(occupant.bufnr) then return nil end
   occupants[occupant.name] = occupant
 
-  local win = shown_in(occupant.bufnr) or (opts.win and is_pane(opts.win) and opts.win) or M.window()
+  local win = shown_in(occupant.bufnr) or (opts.win and is_pane(opts.win) and opts.win) or claim(occupant)
   place(win, occupant)
 
   if opts.enter then
@@ -242,14 +282,10 @@ function M.winbar()
   return " " .. occupant.title():gsub("%%", "%%%%")
 end
 
----@param win integer
-local function close_win(win)
-  if #vim.api.nvim_tabpage_list_wins(0) > 1 then pcall(vim.api.nvim_win_close, win, false) end
-end
-
-function M.hide()
+---@param opts? { keep_own?: boolean }
+function M.hide(opts)
   for _, win in ipairs(M.wins()) do
-    close_win(win)
+    if not (opts and opts.keep_own and owned(win)) then close_win(win) end
   end
 end
 

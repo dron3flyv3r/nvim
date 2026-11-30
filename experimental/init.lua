@@ -25,6 +25,7 @@ require("core.rename").setup()
 require("core.session").setup(nested)
 require("core.workspace").setup()
 require("core.terminal").setup()
+require("core.log").setup()
 require("core.remote").setup()
 require("core.macros").setup()
 
