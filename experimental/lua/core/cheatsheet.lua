@@ -123,6 +123,7 @@ local SECTIONS = {
       { "<Leader>uv", "expand every diagnostic inline, not only the cursor line" },
       { "<Leader>ue", "errors only: hide warnings, info and hints" },
       { "]] / [[", "next / previous use of the symbol under the cursor" },
+      { "za / zR", "fold or unfold the block under the cursor / open every fold" },
       { "<Leader>uh", "inlay hints on or off" },
       { "<Leader>uc", "reference and implementation counts on or off, everywhere" },
       { "<Leader>uA", "inline suggestions on or off, everywhere" },
