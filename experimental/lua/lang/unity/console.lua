@@ -221,7 +221,14 @@ function M.profile(args)
   }
 end
 
----@param root string
-function M.open(root) require("core.log").open(assert(M.profile { root = root })) end
+---@param ctx core.Context
+---@return core.log.Profile[]
+function M.sources(ctx)
+  local root = project.root(ctx.bufnr) or project.root(ctx.cwd)
+  if not root then return {} end
+  local profiles = {}
+  if vim.fn.filereadable(project.log_file()) == 1 then profiles[#profiles + 1] = M.profile { root = root } end
+  return vim.list_extend(profiles, require("lang.unity.android.console").sources(root))
+end
 
 return M

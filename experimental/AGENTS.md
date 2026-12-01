@@ -333,7 +333,7 @@ on the **next** start, not immediately.
 
 ## `lua/lang`
 
-One file per language, returning a plain declarative table with up to five
+One file per language, returning a plain declarative table with up to six
 known keys and no others:
 
 ```lua
@@ -356,20 +356,30 @@ return {
     detect = function(ctx) ... end,
     actions = function(ctx) ... end,
   },
+  logs = function(ctx) ... end,
 }
 ```
 
 `lsp` is merged into `vim.lsp.config` and enabled; `plugins` are `LazySpec`
 fragments handed to lazy.nvim; `actions` is a `<Leader>r` provider; `dap` is
-handed to the debug layer.
+handed to the debug layer; `logs` returns the `core.log.Profile`s the log
+console's source list offers in that context.
 
-`lua/core/lang.lua` walks the directory and applies four of the five keys.
+`lua/core/lang.lua` walks the directory and applies four of the six keys.
 `plugins` must be collected before `lazy.setup()`, which needs the whole spec up
 front. Neither `lsp` nor `actions` needs a deferral mechanism of its own:
 `vim.lsp.enable` already waits for a matching filetype before starting a server,
 and an action provider is an inert table until `<Leader>r` resolves the context.
 A module whose *implementation* is expensive keeps that cost inside its action
 closures, not at the top of the file.
+
+`logs` is the sixth key, added because a log source is a thing a language
+provides that no other key could carry: the console's source list has to show
+the tablet before it has ever been opened, and an action can only be run, not
+listed. It is collected too — `core.lang.log_sources(ctx)` asks every module, in
+name order, with a failing one reported and skipped — and only when the list is
+opened, so the probing a source needs (`adb devices`, `pm`) costs nothing until
+then.
 
 `dap` is the exception, and it is **collected, not applied**: `core.lang.dap_specs()`
 returns the declarations and `plugins/debug/adapters.lua` is what hands them to
@@ -389,7 +399,7 @@ reported and skipped — one broken language must not cost you an editor.
 
 A language larger than one screenful gets a directory: `lua/lang/unity/` with
 `init.lua` returning the module table and the implementation split beside it.
-The five-key contract is unchanged.
+The six-key contract is unchanged.
 
 ## `<Leader>r` — the action system
 
@@ -556,18 +566,43 @@ the `frames` among them that name a file, and a `location`), the filter a fresh
 console starts with, and a `User` pattern that empties it. Everything else is
 the console's and works the same for every profile: a `[tag]` at the start of a
 message becomes its own column; identical consecutive entries collapse into `×N`;
-the filter is words that must all appear, `-word` to exclude, smart case — plain
+the filter is words that must all appear, `-word` to exclude — plain
 substrings, not fuzzy, because fuzzy matching on long log lines matches nearly
 everything; `-e` `-w` `-i` toggle levels and `-s` hides entries that name no
-file in the project. `<CR>` or a double-click goes to the code through
+file in the project. **Tags are a filter of their own**, beside the text: `t`
+shows only the tag of the entry under the cursor and `t` again shows every tag,
+`T` marks several in a list of the tags seen, counted over what the other
+filters leave, with `(untagged)` as one of them. `-c` makes the text and the
+tags match case; off, which is the default, `[Network]` and `[network]` are one
+tag, because both spellings turn up in the same code base. `<CR>` or a double-click goes to the code through
 `core.open`, `o` shows the stack, and a cursor on the last line follows new
 entries. A profile with no parser gets one entry per line with a guessed level
-and the first `path:line` that exists.
+and the first `path:line` that exists. A parser may keep adding to an entry it
+has already returned — the next render shows the lines — which is how a stack
+that arrives a read later still lands under its message.
 
-It is a `core.pane` occupant, so `<Tab>` cycles it with the tasks and shells and
-a failing build still takes the strip. **A console's filters belong to that
-console**: they come back with the session, along with the console itself, and
-a console opened after closing one starts with the profile's defaults. A profile
+A command source can be a **function**, asked again on every start, and
+`restart = true` starts it again two seconds after it exits; that is what lets a
+source resume from where it stopped instead of replaying its backlog. A command
+that fails or exits within two seconds is not restarted, so a wrong argument
+says so once rather than looping. Reopening a console whose source has ended
+starts it again.
+
+**There is one console window, and the sources take turns in it.**
+`<Leader>l` shows it or hides it; with nothing open yet it lists the sources
+instead. `s` in it lists the open sources, the current one marked, and below
+them every source the languages offer here that is not running yet — the
+Unity editor's log and one entry per connected device. A source that is not
+on screen keeps reading, with its own entries, filters and cursor, so switching
+back loses nothing and the editor and the tablet can both be followed through
+one play session. They are not merged into one list: the editor's backlog has
+no timestamps to interleave by, and it would be filtered back to one source
+anyway. `q` stops the source on screen and shows the next most recent one;
+the window goes with the last. The console is the one `core.pane` occupant
+named `log`, with a window of its own (below). **A source's filters belong to
+that source**: they come back with the session, along with every source and
+which one was showing, and a source started again after `q` begins with the
+profile's defaults. A profile
 is rebuilt on restore through its `restore = { module, args }`, as
 `require(module).profile(args)`, which is how `core` reopens a language's
 console without naming the language.
@@ -844,6 +879,7 @@ core/remote/
   files.lua     quick edit: the scp:// buffer
   connect.lua   full mode: the remote editor, the tunnel, --remote-ui
   install.lua   the installer that puts nvim and this config on a server
+  clipboard.lua full mode's clipboard, carried as OSC 52 through the client
   health.lua    :checkhealth core.remote
 ```
 
@@ -1026,6 +1062,20 @@ Locally, `:wqa` with a client open is refused with `E948: Job still running`,
 exactly as it is with a `<Leader>t` shell — that is how every terminal in this
 config behaves, not something this layer adds. `:wqa!` quits and leaves the
 editor on the server running, which is the same detach `<Leader>od` offers.
+
+**The clipboard is this machine's.** A headless editor has no display and a
+server rarely has a clipboard tool, so a yank there stayed there. The editor is
+started with `NVIM_REMOTE_EDITOR=1`, which `clipboard.lua` reads (and clears, so
+nothing started inside it inherits it) to set a `g:clipboard` speaking OSC 52:
+a copy is `nvim_ui_send`, which the UI client writes raw into its pty, and the
+local terminal buffer hands it to a `TermRequest` handler that sets `+`. A paste
+asks the same way and the handler answers with the local `+`, so text copied in
+a browser is `p` out there. Linewise survives both directions. With no client
+attached, or no answer within two seconds, a paste falls back to the server's own
+last copy rather than waiting. **Any** terminal buffer may *write* the
+clipboard through OSC 52; only a `remote://` client is answered when it *reads*
+it. An editor started before this existed has the old environment, so it needs
+`<Leader>od` → stop once. Quick edit needs none of it: its buffer is local.
 
 A remote editor restores **its own** session for that project, like any other
 instance of this config, so a cwd stored there is the cwd it comes back in.
@@ -2243,7 +2293,7 @@ It is `vim.ui.select` rather than a picker of its own, which snacks owns, so
 
 Prefixes in use: `<Leader>a` agents (and `<Leader>A` the panel toggle), `<Leader>f` find, `<Leader>s` search (and `sf`/`sp` replace), `<Leader>u` toggles,
 `<Leader>w` write, `<Leader>b` buffers, `<Leader>r`/`<Leader>R` actions,
-`<Leader>d` the debugger, `<Leader>t`/`<Leader>T` the terminals, `<Leader>q` the macro list,
+`<Leader>d` the debugger, `<Leader>t`/`<Leader>T` the terminals, `<Leader>l` the log console, `<Leader>q` the macro list,
 `<Leader>o` servers, `<Leader>z` fullscreen zoom and `<Leader>Z` zen.
 `<Leader>m`/`<Leader>M` and
 `<Leader>1`–`<Leader>4`
@@ -2719,7 +2769,7 @@ the project has no bridge.
 
 **The editor log is read from outside the editor.** The code base this was built
 for blocks the main thread for seconds at a time, and Unity's Console is drawn
-on that thread, so it shows nothing until the frame ends. *Open the log console*
+on that thread, so it shows nothing until the frame ends. The *Unity log* source
 is `lang/unity/console.lua`, a `core.log` profile on `Editor.log`, which Unity
 keeps writing while the frame is stuck. The bridge is deliberately **not** the
 source: it writes from `EditorApplication.update`, which freezes with everything
@@ -2808,12 +2858,32 @@ A forward outlives the debugger that asked for it, and whoever binds that port
 next inherits a pipe to a tablet, so `release_with_session` tears it down on
 four dap events and `VimLeavePre` sweeps whatever is left.
 
-Deliberately left behind from the old Android stack: `logcat.lua` and
-`monitor.lua`, 430 lines whose job was a log window and a timer that re-attached
-it across app restarts. `core.task` is the log window, so the log is now
-`adb logcat --pid` as an unqueued task. The restart-following timer is not
-ported; if a crash-restart loop becomes annoying enough to chase, that is what
-to reach for.
+**The device log is the same console as the editor's**, a `core.log` profile in
+`android/console.lua`, offered once per connected device in the source list, and
+started in the background by the device attach. It reads `adb logcat --uid`, not `--pid`, because the uid survives the
+app being restarted and a pid does not — which is what the old `monitor.lua`'s
+re-attach timer existed for, and why it stays dead. The uid comes from
+`pm list packages -U`, so the app does not have to be running, and it is kept in
+the restored console's arguments so a session restores without the tablet. The
+command is `wait-for-device logcat` with `restart = true`: a tablet unplugged
+and plugged back in reconnects by itself and resumes from the last timestamp it
+read. The backlog is `-T <time>`, fifteen minutes back, because with `--uid` a
+line count (`-T 2000`) prints nothing at all — measured on Android 16. Filters
+are `Unity:V *:W`: everything Unity says, and only warnings and errors from the
+rest of the process, which still includes an `AndroidRuntime` crash.
+
+Unity writes one log as several logcat lines with the same stamp, thread and
+level, and ends a stack with an empty one; a line with that same key continues
+the entry only when it is a frame or the entry already has a stack, so two
+different logs in the same millisecond stay two. The level is logcat's own
+letter. An IL2CPP release build prints frames with no file and no line —
+`CutFillSoundScript.set_IsPaused (System.Boolean value) [0x00000] in <…>:0` — so
+the class is looked up among the project's `git ls-files '*.cs'` by file name,
+and the member by its declaration: a type before the name, which is what keeps
+`IsPaused = pauseStatus;` from winning over `public bool IsPaused`. Getters,
+setters and coroutine state machines are reduced to their member first. The
+console starts with *source only* off, because most device lines carry no stack
+at all; `-s` narrows to the ones that do.
 
 ### Where the phases are
 

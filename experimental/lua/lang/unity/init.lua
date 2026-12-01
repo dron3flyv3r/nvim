@@ -46,4 +46,6 @@ return {
   },
 
   actions = require "lang.unity.actions",
+
+  logs = function(ctx) return require("lang.unity.console").sources(ctx) end,
 }

@@ -10,8 +10,9 @@ local M = {}
 ---@field dap? lang.Dap
 ---@field plugins? LazySpec[]
 ---@field actions? core.ActionProvider
+---@field logs? fun(ctx: core.Context): core.log.Profile[]
 
-local KNOWN_KEYS = { ft = true, lsp = true, dap = true, plugins = true, actions = true }
+local KNOWN_KEYS = { ft = true, lsp = true, dap = true, plugins = true, actions = true, logs = true }
 
 ---@type table<string, lang.Module>
 M.modules = {}
@@ -48,7 +49,7 @@ local function validate(name, module)
   end
   for key in pairs(module) do
     if not KNOWN_KEYS[key] then
-      report(("lang/%s: unknown key %q (allowed: ft, lsp, dap, plugins, actions)"):format(name, tostring(key)))
+      report(("lang/%s: unknown key %q (allowed: ft, lsp, dap, plugins, actions, logs)"):format(name, tostring(key)))
       return nil
     end
   end
@@ -98,6 +99,26 @@ function M.dap_specs()
   end
   table.sort(specs, function(a, b) return a.name < b.name end)
   return specs
+end
+
+---@param ctx core.Context
+---@return core.log.Profile[]
+function M.log_sources(ctx)
+  local names = vim.tbl_keys(M.modules)
+  table.sort(names)
+  local profiles = {}
+  for _, name in ipairs(names) do
+    local logs = M.modules[name].logs
+    if logs then
+      local ok, found = pcall(logs, ctx)
+      if not ok then
+        report(("lang/%s: logs() failed: %s"):format(name, found))
+      elseif type(found) == "table" then
+        vim.list_extend(profiles, found)
+      end
+    end
+  end
+  return profiles
 end
 
 function M.setup()

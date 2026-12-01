@@ -89,18 +89,6 @@ local function release_with_session(local_port)
   dap.listeners.after.disconnect.lang_unity_android = release
 end
 
----@param serial string
----@param pid integer
----@param label string
-function M.log(serial, pid, label)
-  require("core.task").run {
-    name = "logcat " .. label,
-    cmd = { assert(device.adb()), "-s", serial, "logcat", ("--pid=%d"):format(pid) },
-    queue = false,
-    focus = false,
-  }
-end
-
 --- Attach to the app running on a device. Mechanically this is the editor
 --- attach with a longer piece of string -- same adapter, same `attach` request,
 --- only pointed at a local port adb has forwarded.
@@ -131,27 +119,8 @@ function M.attach()
     -- The log is the other half of knowing what the tablet is doing, and it is
     -- wanted every time rather than left as a second thing to remember once the
     -- debugger is already up.
-    M.log(chosen.serial, found.pid, found.app_id)
+    require("lang.unity.android.console").open(root, chosen.serial, found.app_id, chosen.model)
     notify(player.summary(found))
-  end)
-end
-
---- Follow the app's log with no debugger involved. Deliberately reachable on
---- its own: when an attach has failed, or when what you are chasing takes the
---- app down with it, this is the half that still answers.
-function M.watch()
-  local root = prerequisites()
-  if not root then return end
-
-  pick_device(function(chosen)
-    local app_id = player.app_id(root)
-    if not app_id then return notify("No Android application id in ProjectSettings.asset", vim.log.levels.WARN) end
-
-    local pid = player.pid(chosen.serial, app_id)
-    if not pid then
-      return notify(("%s is not running on the device -- start it first"):format(app_id), vim.log.levels.WARN)
-    end
-    M.log(chosen.serial, pid, app_id)
   end)
 end
 

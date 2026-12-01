@@ -85,6 +85,7 @@ end
 map("t", "<Esc><Esc>", "<C-\\><C-n>", { desc = "Leave terminal mode" })
 map("n", "<Leader>t", function() require("core.terminal").toggle() end, { desc = "Toggle terminal" })
 map("n", "<Leader>T", function() require("core.terminal").new() end, { desc = "New terminal" })
+map("n", "<Leader>l", function() require("core.log").toggle() end, { desc = "Toggle the log console" })
 map("n", "<Leader>uT", function() require("core.tui_panel").toggle() end, { desc = "Toggle TUI panel" })
 
 for key, direction in pairs { h = "h", j = "j", k = "k", l = "l" } do

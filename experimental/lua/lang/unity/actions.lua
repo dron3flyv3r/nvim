@@ -200,16 +200,6 @@ return {
     }
 
     actions[#actions + 1] = {
-      id = "log",
-      label = "Open the log console",
-      detail = "filtered, clickable, live while the editor is frozen",
-      category = "Inspect",
-      repeatable = false,
-      available = log_available,
-      run = function(inner) require("lang.unity.console").open(root_of(inner)) end,
-    }
-
-    actions[#actions + 1] = {
       id = "docs",
       label = "Open the Unity docs for the symbol under the cursor",
       category = "Inspect",
@@ -330,14 +320,6 @@ return {
       category = "Debug",
       available = device_ready,
       run = function() require("lang.unity.android").attach() end,
-    }
-
-    actions[#actions + 1] = {
-      id = "device_log",
-      label = "Follow the app's log on a device",
-      category = "Inspect",
-      available = device_ready,
-      run = function() require("lang.unity.android").watch() end,
     }
 
     actions[#actions + 1] = {

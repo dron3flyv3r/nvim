@@ -280,6 +280,7 @@ function M.setup()
   vim.g.netrw_scp_cmd = "scp -q -o ControlMaster=auto -o ControlPath=" .. ssh.control_path()
 
   require("core.actions").register(provider())
+  require("core.remote.clipboard").setup()
 
   vim.api.nvim_create_user_command("Remote", M.pick, { desc = "Servers" })
   vim.api.nvim_create_user_command("RemoteAdd", function(args)

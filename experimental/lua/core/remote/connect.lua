@@ -69,6 +69,7 @@ local function start_script(nvim, dir, socket)
     dir = ssh.quote(dir),
     sock = vim.fn.shellescape(socket),
     app = APPNAME,
+    editor = require("core.remote.clipboard").ENV,
   }
   return (
     ([[
@@ -76,7 +77,7 @@ mkdir -p "$(dirname ${sock})" 2>/dev/null
 if [ -S ${sock} ] && ${nvim} --server ${sock} --remote-expr "1" >/dev/null 2>&1; then echo LIVE; exit 0; fi
 cd ${dir} || exit 1
 rm -f ${sock}
-NVIM_APPNAME=${app} setsid nohup ${nvim} --headless --listen ${sock} >/dev/null 2>&1 </dev/null &
+NVIM_APPNAME=${app} ${editor}=1 setsid nohup ${nvim} --headless --listen ${sock} >/dev/null 2>&1 </dev/null &
 echo STARTED
 ]]):gsub("%${(%w+)}", parts)
   )

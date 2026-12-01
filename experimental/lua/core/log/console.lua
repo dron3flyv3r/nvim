@@ -4,6 +4,7 @@ local M = {}
 
 local MAX_ENTRIES = 5000
 local RENDER_MS = 100
+local RESTART_MS = 2000
 local NS = vim.api.nvim_create_namespace "core_log"
 local LEVELS = { "error", "warn", "info" }
 local LETTER = { error = "E", warn = "W", info = "I" }
@@ -33,12 +34,15 @@ local NO_TIME = "--:--:--"
 ---@field text string
 ---@field levels table<string, boolean>
 ---@field located boolean
+---@field case boolean match case in the text and the tags
+---@field tags? string[] show only these tags; "" is the untagged entries
 
 ---@class core.log.Profile
 ---@field id string reopening the same id shows the console that is already open
 ---@field title string
 ---@field file? string
----@field cmd? string[]
+---@field cmd? string[]|fun(): string[] a function is asked again on every start
+---@field restart? boolean start the command again when it exits, unless it failed straight away
 ---@field cwd? string
 ---@field backlog? integer bytes of an existing file to read on open
 ---@field parser? fun(): core.log.Parser
@@ -78,6 +82,7 @@ function M.default_filter(profile)
     text = "",
     levels = { error = true, warn = true, info = true },
     located = profile.filter and profile.filter.located or false,
+    case = false,
   }
 end
 
@@ -116,28 +121,26 @@ local function same_location(a, b)
 end
 
 ---@param text string
----@return { word: string, negate: boolean, exact: boolean }[]
-local function terms(text)
+---@param case boolean
+---@return { word: string, negate: boolean }[]
+local function terms(text, case)
   local out = {}
   for word in text:gmatch "%S+" do
     local negate = word:sub(1, 1) == "-" and #word > 1
     if negate then word = word:sub(2) end
-    local exact = word:find "%u" ~= nil
-    out[#out + 1] = { word = exact and word or word:lower(), negate = negate, exact = exact }
+    out[#out + 1] = { word = case and word or word:lower(), negate = negate }
   end
   return out
 end
 
 ---@class core.log.Console
 ---@field profile core.log.Profile
----@field name string
 ---@field bufnr integer
 ---@field filter core.log.Filter
 ---@field entries core.log.Entry[]
 ---@field expanded table<core.log.Entry, boolean>
 ---@field rows core.log.Row[]
 ---@field shown integer
----@field occupant core.pane.Occupant
 ---@field parser core.log.Parser
 ---@field source? core.log.Source
 ---@field exited? string
@@ -198,17 +201,37 @@ function Console:queue_render()
   end, RENDER_MS)
 end
 
+---@param tag? string
+---@return string
+function Console:tag_key(tag)
+  tag = tag or ""
+  return self.filter.case and tag or tag:lower()
+end
+
+---@return table<string, boolean>?
+function Console:tag_set()
+  local tags = self.filter.tags
+  if not tags or #tags == 0 then return nil end
+  local set = {}
+  for _, tag in ipairs(tags) do
+    set[self:tag_key(tag)] = true
+  end
+  return set
+end
+
 ---@param entry core.log.Entry
----@param words { word: string, negate: boolean, exact: boolean }[]
+---@param words { word: string, negate: boolean }[]
+---@param tags? table<string, boolean>
 ---@return boolean
-function Console:visible(entry, words)
+function Console:visible(entry, words, tags)
   if not self.filter.levels[entry.level] then return false end
   if self.filter.located and not entry.location then return false end
+  if tags and not tags[self:tag_key(entry.tag)] then return false end
   if #words == 0 then return true end
   local text = entry.tag and ("[" .. entry.tag .. "] " .. entry.message) or entry.message
-  local lower = text:lower()
+  if not self.filter.case then text = text:lower() end
   for _, term in ipairs(words) do
-    local found = (term.exact and text or lower):find(term.word, 1, true) ~= nil
+    local found = text:find(term.word, 1, true) ~= nil
     if found == term.negate then return false end
   end
   return true
@@ -247,11 +270,12 @@ function Console:render(opts)
     end
   end
 
-  local words = terms(self.filter.text)
+  local words = terms(self.filter.text, self.filter.case)
+  local tags = self:tag_set()
   local lines, rows = {}, {}
   self.shown = 0
   for _, entry in ipairs(self.entries) do
-    if self:visible(entry, words) then
+    if self:visible(entry, words, tags) then
       self.shown = self.shown + 1
       local text, tag = entry_line(entry)
       lines[#lines + 1] = text
@@ -292,6 +316,13 @@ end
 function Console:title()
   local parts = { self.profile.title }
   if self.filter.text ~= "" then parts[#parts + 1] = "/" .. self.filter.text end
+  local tags = self.filter.tags or {}
+  if #tags > 0 then
+    local names = vim.tbl_map(function(tag) return tag == "" and "untagged" or tag end, vim.list_slice(tags, 1, 3))
+    local more = #tags > 3 and (" +%d"):format(#tags - 3) or ""
+    parts[#parts + 1] = (#tags == 1 and "tag " or "tags ") .. table.concat(names, ", ") .. more
+  end
+  if self.filter.case then parts[#parts + 1] = "Aa" end
   local levels = {}
   for _, level in ipairs(LEVELS) do
     levels[#levels + 1] = self.filter.levels[level] and LETTER[level] or "·"
@@ -339,6 +370,113 @@ end
 function Console:toggle_located()
   self.filter.located = not self.filter.located
   self:render()
+end
+
+function Console:toggle_case()
+  self.filter.case = not self.filter.case
+  self:render()
+end
+
+function Console:only_tag()
+  local row = self:row_under_cursor()
+  if not row then return end
+  local tag = row.entry.tag
+  if not tag then
+    vim.notify("This entry has no tag", vim.log.levels.INFO, { title = self.profile.title })
+    return
+  end
+  local tags = self.filter.tags or {}
+  local same = #tags == 1 and self:tag_key(tags[1]) == self:tag_key(tag)
+  self.filter.tags = not same and { tag } or nil
+  self:render()
+end
+
+---@return { tag: string, count: integer }[]
+function Console:seen_tags()
+  local by_key, list = {}, {}
+  for _, entry in ipairs(self.entries) do
+    if self:visible(entry, {}) then
+      local key = self:tag_key(entry.tag)
+      local seen = by_key[key]
+      if not seen then
+        seen = { tag = entry.tag or "", count = 0 }
+        by_key[key] = seen
+        list[#list + 1] = seen
+      end
+      seen.count = seen.count + (entry.count or 1)
+    end
+  end
+  table.sort(list, function(a, b) return a.count > b.count end)
+  return list
+end
+
+function Console:pick_tags()
+  local seen = self:seen_tags()
+  if #seen == 0 then
+    vim.notify("Nothing logged yet", vim.log.levels.INFO, { title = self.profile.title })
+    return
+  end
+  local chosen = self:tag_set() or {}
+  local marked = {}
+  for i, item in ipairs(seen) do
+    marked[i] = chosen[self:tag_key(item.tag)] == true
+  end
+
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[buf].bufhidden = "wipe"
+  local function draw()
+    local lines = {}
+    for i, item in ipairs(seen) do
+      local name = item.tag == "" and "(untagged)" or item.tag
+      lines[i] = ("%s %s  ×%d"):format(marked[i] and "[x]" or "[ ]", name, item.count)
+    end
+    vim.bo[buf].modifiable = true
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    vim.bo[buf].modifiable = false
+  end
+  draw()
+
+  local footer = " <Tab> mark  <CR> apply  q cancel "
+  local width = vim.fn.strdisplaywidth(footer) + 2
+  for _, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
+    width = math.max(width, vim.fn.strdisplaywidth(line) + 2)
+  end
+  local height = math.min(#seen, math.floor(vim.o.lines * 0.6))
+  local win = vim.api.nvim_open_win(buf, true, {
+    relative = "editor",
+    row = math.floor((vim.o.lines - height) / 2),
+    col = math.floor((vim.o.columns - width) / 2),
+    width = width,
+    height = height,
+    style = "minimal",
+    border = "rounded",
+    title = " Show tags ",
+    footer = footer,
+    footer_pos = "center",
+  })
+  vim.wo[win].cursorline = true
+
+  local function close()
+    if vim.api.nvim_win_is_valid(win) then vim.api.nvim_win_close(win, true) end
+  end
+  local function map(lhs, fn) vim.keymap.set("n", lhs, fn, { buffer = buf, nowait = true }) end
+  map("<Tab>", function()
+    local row = vim.api.nvim_win_get_cursor(win)[1]
+    marked[row] = not marked[row]
+    draw()
+    vim.api.nvim_win_set_cursor(win, { math.min(row + 1, #seen), 0 })
+  end)
+  map("<CR>", function()
+    local tags = {}
+    for i, item in ipairs(seen) do
+      if marked[i] then tags[#tags + 1] = item.tag end
+    end
+    close()
+    self.filter.tags = #tags > 0 and tags or nil
+    self:render()
+  end)
+  map("q", close)
+  map("<Esc>", close)
 end
 
 function Console:clear()
@@ -394,11 +532,15 @@ local HELP = {
   "<CR> / double-click   go to the code",
   "o                     show or hide the stack",
   "f                     filter: words must all appear, -word excludes",
+  "t                     only this entry's tag; again to show every tag",
+  "T                     choose several tags: <Tab> marks, <CR> applies",
+  "-c                    match case in the filter and the tags",
   "-e  -w  -i            show or hide errors, warnings, info",
   "-s                    only entries that name a file in the project",
   "c                     clear",
+  "s                     switch to another source, or start one",
   "G                     follow new entries again",
-  "h / q                 hide the strip / close the console",
+  "h / q                 hide the console / stop this source",
 }
 
 function Console:bind()
@@ -408,40 +550,54 @@ function Console:bind()
   map("o", function() self:toggle_body() end, "Show or hide the stack")
   map("f", function() self:edit_filter() end, "Filter the log")
   map("c", function() self:clear() end, "Clear the log")
+  map("s", function() require("core.log").pick() end, "Switch the log source")
+  map("t", function() self:only_tag() end, "Only this entry's tag")
+  map("T", function() self:pick_tags() end, "Choose the tags to show")
+  map("-c", function() self:toggle_case() end, "Match case")
   map("-e", function() self:toggle_level "error" end, "Show or hide errors")
   map("-w", function() self:toggle_level "warn" end, "Show or hide warnings")
   map("-i", function() self:toggle_level "info" end, "Show or hide info")
   map("-s", function() self:toggle_located() end, "Only entries that name a file in the project")
-  map("?", function() vim.notify(table.concat(HELP, "\n"), vim.log.levels.INFO, { title = self.profile.title }) end, "Keys")
+  map(
+    "?",
+    function() vim.notify(table.concat(HELP, "\n"), vim.log.levels.INFO, { title = self.profile.title }) end,
+    "Keys"
+  )
+end
+
+---@param started integer
+---@param err? string
+function Console:after_exit(started, err)
+  local lived = vim.uv.now() - started
+  if not self.profile.restart or err or lived < RESTART_MS then return end
+  self.exited = self.exited .. ", restarting"
+  vim.defer_fn(function()
+    if not self.closed and not self.source then self:start() end
+  end, RESTART_MS)
 end
 
 function Console:start()
   local on_lines = function(lines, backlog) self:ingest(lines, backlog) end
   local profile = self.profile
+  self.exited = nil
   if profile.file then
     self.source = tail.file(profile.file, { backlog = profile.backlog, on_lines = on_lines })
   elseif profile.cmd then
-    self.source = tail.cmd(profile.cmd, {
+    local argv = type(profile.cmd) == "function" and profile.cmd() or profile.cmd --[[@as string[] ]]
+    local started = vim.uv.now()
+    self.source = tail.cmd(argv, {
       cwd = profile.cwd,
       on_lines = on_lines,
       on_exit = function(code, err)
+        if self.closed then return end
+        self.source = nil
         self.exited = err or ("exited %d"):format(code)
+        self:after_exit(started, err)
         self:render()
       end,
     })
   end
 end
-
----@return boolean
-function Console:in_strip()
-  for _, win in ipairs(require("core.pane").wins()) do
-    if vim.api.nvim_win_get_buf(win) == self.bufnr then return true end
-  end
-  return false
-end
-
----@param enter boolean
-function Console:show(enter) require("core.pane").show(self.occupant, { enter = enter }) end
 
 function Console:close()
   if self.closed then return end
@@ -450,9 +606,8 @@ function Console:close()
   self.source = nil
   pcall(vim.api.nvim_del_augroup_by_id, self.augroup)
   by_buf[self.bufnr] = nil
-  require("core.pane").release(self.name)
-  if vim.api.nvim_buf_is_valid(self.bufnr) then pcall(vim.api.nvim_buf_delete, self.bufnr, { force = true }) end
   self.on_close()
+  if vim.api.nvim_buf_is_valid(self.bufnr) then pcall(vim.api.nvim_buf_delete, self.bufnr, { force = true }) end
 end
 
 ---@param buf integer
@@ -483,9 +638,12 @@ local function decorate(buf, row)
   local virt = {}
   if entry.count then virt[#virt + 1] = { ("  ×%d"):format(entry.count), "CoreLogCount" } end
   if entry.location then
-    virt[#virt + 1] = { ("  %s:%d"):format(vim.fs.basename(entry.location.file), entry.location.lnum), "CoreLogLocation" }
+    virt[#virt + 1] =
+      { ("  %s:%d"):format(vim.fs.basename(entry.location.file), entry.location.lnum), "CoreLogLocation" }
   end
-  if entry.body and #entry.body > 0 and not console.expanded[entry] then virt[#virt + 1] = { "  …", "CoreLogFrame" } end
+  if entry.body and #entry.body > 0 and not console.expanded[entry] then
+    virt[#virt + 1] = { "  …", "CoreLogFrame" }
+  end
   if #virt > 0 then mark(0, { virt_text = virt, virt_text_pos = "eol" }) end
 end
 
@@ -506,7 +664,6 @@ function M.new(profile, opts)
 
   local self = setmetatable({
     profile = profile,
-    name = "log " .. profile.id,
     bufnr = bufnr,
     filter = vim.tbl_deep_extend("force", M.default_filter(profile), opts.filter or {}),
     entries = {},
@@ -518,13 +675,6 @@ function M.new(profile, opts)
     render_queued = false,
     on_close = opts.on_close,
   }, Console)
-  self.occupant = {
-    name = self.name,
-    bufnr = bufnr,
-    close = function() self:close() end,
-    title = function() return self:title() end,
-    own_window = true,
-  }
   by_buf[bufnr] = self
 
   if profile.clear_on then
@@ -538,7 +688,9 @@ function M.new(profile, opts)
     group = self.augroup,
     buffer = bufnr,
     once = true,
-    callback = function() vim.schedule(function() self:close() end) end,
+    callback = function()
+      vim.schedule(function() self:close() end)
+    end,
   })
 
   self:bind()
