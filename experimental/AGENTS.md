@@ -2612,6 +2612,7 @@ exception, justified per module.
   `python-lsp.lua` only the decision that ruff owns the unused-symbol reports
   came across; pyrefly as a completion-only second server was dropped, since
   one type checker answering completion is enough.
+- **Done, new**: Typst, as `lua/lang/typst/`. See the section above.
 - **Done, minimal**: Teamtype, as `lua/plugins/collaboration/`. Rebuilt rather
   than ported; the old `user/teamtype/peers.lua` (per-peer colours) and
   `panel.lua` (peer sidebar, mirrors) are left behind, and follow came back as
@@ -3034,6 +3035,55 @@ IPv4, and the session then fails as a refused connection. *Debug the app in a
 browser* launches Chrome, Chromium, Brave or Edge against the dev server's URL —
 5173 for Vite, 3000 otherwise, remembered per project — and the dev server has
 to be running already; starting it is the `dev` script's job.
+
+## Typst
+
+`lua/lang/typst/` is **tinymist and nothing else**: one binary for the language
+server, the compiler (`tinymist compile`) and the preview's pages. Mason has no
+`typst` package, and tinymist embeds the same compiler, so the CLI is not
+needed. Highlighting is Neovim's own `syntax/typst.vim`, deliberately with no
+treesitter parser: it already marks prose `@Spell` and code not, so native
+spelling and `gra` work on the text unchanged, and tinymist's semantic tokens
+sit on top. Formatting is typstyle, through the global `<Leader>uf`.
+
+**A project has one main file.** The root is the git root, else the nearest
+folder with a `main.typ`, else the file's own folder. The main file is the one
+stored for that root, else the nearest `main.typ` above the file inside the
+root; with neither, each file is compiled on its own and the first file opened
+in that root says once to run Maintenance → *Set this file as the project's
+main file*. The choice is stored in `stdpath("state")/typst/<slug>.json`, the
+same naming as the sessions, so it never reaches the repository. On every
+`BufEnter` the main is sent to tinymist as `tinymist.pinMain`, which is what
+makes an `#include`d chapter resolve against the document it belongs to.
+
+Build → *Compile the document to PDF* writes `<main>.pdf` beside the main file
+through `core.task`, after `core.autosave.flush()`. The errorformat reads the
+codespan `error:` line and the `┌─ file:line:col` under it and drops the `help:`
+trail. Open → *Compile and open the PDF* hands it to `xdg-open`, detached so the
+viewer outlives the editor.
+
+**The live preview is pages in a right split, drawn by snacks.image through
+kitty.** Inspect → *Show the live preview*. It asks the running tinymist for
+`tinymist.exportPng` of **only the page on screen** (`pages = { "<n>" }`), which
+renders from the unsaved buffers, so it follows typing without a write — 400 ms
+after the last change in any `.typ` buffer. A page that does not compile keeps
+the last good picture and the winbar says so. Three things here are load-bearing:
+
+- tinymist writes PNGs only to its `outputPath`, and refuses a multi-page
+  document without a `{p}` in it. `before_init` points that path into
+  `stdpath("cache")/typst/<slug>/raw/`, which is why the PDF is not exported
+  through the server: it would land in the cache too.
+- snacks caches a decoded image by its **path**, so a page re-rendered under
+  the same name kept showing the old picture. Each changed page is copied to a
+  new numbered file and the previous one deleted; identical bytes are skipped.
+- snacks hides a placement once no window shows it and never shows it again,
+  so the image is re-attached on `BufWinEnter`, as in the git review.
+
+`j`/`k`, `<C-f>`/`<C-b>`, `gg`/`G` turn pages and `q` closes. The buffer is
+`typst-preview://<main>`, so the session drops it and `core.open` never opens a
+file over it. Entering a `.typ` file of another document switches the preview
+to it. There is no source-to-page following yet; tinymist only offers that
+through its browser preview.
 
 ## Working agreement for agents
 

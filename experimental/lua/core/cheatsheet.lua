@@ -24,6 +24,7 @@ local SECTIONS = {
       { "f / c  (log console)", "filter: words, -word excludes · clear" },
       { "t / T  (log console)", "only this tag, again for all · choose several tags" },
       { "-e -w -i -s -c  (log console)", "errors · warnings · info · project files only · match case" },
+      { "j / k / gg / G / q  (Typst preview)", "next / previous / first / last page · close; <Leader>r opens it" },
     },
   },
   {
