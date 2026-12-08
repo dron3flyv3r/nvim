@@ -576,7 +576,11 @@ filters leave, with `(untagged)` as one of them. `-c` makes the text and the
 tags match case; off, which is the default, `[Network]` and `[network]` are one
 tag, because both spellings turn up in the same code base. `<CR>` or a double-click goes to the code through
 `core.open`, `o` shows the stack, and a cursor on the last line follows new
-entries. A profile with no parser gets one entry per line with a guessed level
+entries. A linewise yank — `yy`, `Y`, `V` then `y` — copies whole
+entries rather than the rows on screen, for pasting into an agent: no
+`--:--:--`, the level word only when the message does not already say it, the
+location relative to the project and the stack even when it is folded. A
+charwise yank is left as it is. A profile with no parser gets one entry per line with a guessed level
 and the first `path:line` that exists. A parser may keep adding to an entry it
 has already returned — the next render shows the lines — which is how a stack
 that arrives a read later still lands under its message.

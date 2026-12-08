@@ -20,6 +20,7 @@ local SECTIONS = {
       { "s / q  (log console)", "switch source, or start one · stop this source" },
       { "h  (log console)", "hide only the log; <Leader>t and the tasks leave it standing" },
       { "<CR> / o  (log console)", "go to the code · show the stack" },
+      { "yy / V…y  (log console)", "copy whole entries for pasting: location and stack included" },
       { "f / c  (log console)", "filter: words, -word excludes · clear" },
       { "t / T  (log console)", "only this tag, again for all · choose several tags" },
       { "-e -w -i -s -c  (log console)", "errors · warnings · info · project files only · match case" },

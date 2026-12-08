@@ -8,6 +8,7 @@ local RESTART_MS = 2000
 local NS = vim.api.nvim_create_namespace "core_log"
 local LEVELS = { "error", "warn", "info" }
 local LETTER = { error = "E", warn = "W", info = "I" }
+local LABEL = { error = "Error:", warn = "Warning:", info = "Info:" }
 local LEVEL_GROUP = { error = "CoreLogError", warn = "CoreLogWarn", info = "CoreLogInfo" }
 local NO_TIME = "--:--:--"
 
@@ -335,6 +336,62 @@ function Console:title()
   return table.concat(parts, "  ·  ")
 end
 
+---@param location core.log.Location
+---@return string
+function Console:location_text(location)
+  local root = self.profile.cwd or vim.fn.getcwd()
+  local path = vim.fs.relpath(root, location.file) or location.file
+  return location.col and ("%s:%d:%d"):format(path, location.lnum, location.col)
+    or ("%s:%d"):format(path, location.lnum)
+end
+
+---@param entry core.log.Entry
+---@return string[]
+function Console:copy_lines(entry)
+  local head = {}
+  if entry.time then head[#head + 1] = entry.time end
+  if guess_level(entry.message) ~= entry.level then head[#head + 1] = LABEL[entry.level] end
+  if entry.tag then head[#head + 1] = "[" .. entry.tag .. "]" end
+  head[#head + 1] = entry.message
+  if entry.count then head[#head + 1] = ("(×%d)"):format(entry.count) end
+
+  local lines = { table.concat(head, " ") }
+  if entry.location then lines[#lines + 1] = "  at " .. self:location_text(entry.location) end
+  for _, body in ipairs(entry.body or {}) do
+    lines[#lines + 1] = "    " .. body
+  end
+  return lines
+end
+
+---@param first integer
+---@param last integer
+---@return string[]
+function Console:copy_rows(first, last)
+  local lines, seen = {}, {}
+  for i = first, last do
+    local row = self.rows[i]
+    if row and not seen[row.entry] then
+      seen[row.entry] = true
+      vim.list_extend(lines, self:copy_lines(row.entry))
+    end
+  end
+  return lines
+end
+
+function Console:rewrite_yank()
+  local event = vim.v.event
+  if event.operator ~= "y" or event.regtype ~= "V" then return end
+  local first = vim.api.nvim_buf_get_mark(self.bufnr, "[")[1]
+  local lines = self:copy_rows(first, first + #event.regcontents - 1)
+  if #lines == 0 then return end
+  local registers = event.regname ~= "" and { event.regname } or { '"', "0" }
+  if event.regname == "" and vim.o.clipboard:find "unnamedplus" then registers[#registers + 1] = "+" end
+  if event.regname == "" and vim.o.clipboard:find "unnamed%f[^%w]" then registers[#registers + 1] = "*" end
+  for _, register in ipairs(registers) do
+    vim.fn.setreg(register, lines, "V")
+  end
+end
+
 ---@return core.log.Row?
 function Console:row_under_cursor()
   local win = vim.fn.bufwinid(self.bufnr)
@@ -537,6 +594,7 @@ local HELP = {
   "-c                    match case in the filter and the tags",
   "-e  -w  -i            show or hide errors, warnings, info",
   "-s                    only entries that name a file in the project",
+  "yy / Y / V…y          copy whole entries, with location and stack",
   "c                     clear",
   "s                     switch to another source, or start one",
   "G                     follow new entries again",
@@ -684,6 +742,11 @@ function M.new(profile, opts)
       callback = function() self:clear() end,
     })
   end
+  vim.api.nvim_create_autocmd("TextYankPost", {
+    group = self.augroup,
+    buffer = bufnr,
+    callback = function() self:rewrite_yank() end,
+  })
   vim.api.nvim_create_autocmd("BufWipeout", {
     group = self.augroup,
     buffer = bufnr,
